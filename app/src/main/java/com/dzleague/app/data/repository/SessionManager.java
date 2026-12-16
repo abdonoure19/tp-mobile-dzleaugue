@@ -147,18 +147,39 @@ public class SessionManager extends BaseRepository {
             User u = db.users().get(userId);
             if (u == null) throw fail(R.string.err_not_found);
             if (cached != null && cached.id == userId && role != Role.ADMIN) throw fail(R.string.err_self_demote);
-            u.role = role;
-            u.teamId = role == Role.TEAM_MANAGER ? teamId : null;
-            db.users().update(u);
-            if (role == Role.TEAM_MANAGER && teamId != null) {
-                Team t = db.teams().get(teamId);
-                if (t != null) {
-                    t.managerUserId = u.id;
-                    db.teams().update(t);
-                }
-            }
+            db.runInTransaction(() -> {
+                Long oldTeamId = u.teamId;
+                u.role = role;
+                u.teamId = role == Role.TEAM_MANAGER ? teamId : null;
+                db.users().update(u);
+                if (oldTeamId != null && !oldTeamId.equals(u.teamId)) leaveTeam(oldTeamId, u.id);
+                if (u.teamId != null) takeTeam(u.teamId, u.id);
+            });
             if (cached != null && cached.id == userId) setUser(u);
         });
+    }
+
+    /** L'équipe quittée n'a plus de responsable. Thread disque. */
+    private void leaveTeam(long teamId, long userId) {
+        Team team = db.teams().get(teamId);
+        if (team == null || team.managerUserId == null || team.managerUserId != userId) return;
+        team.managerUserId = null;
+        db.teams().update(team);
+    }
+
+    /** Nomme le nouveau responsable et retire l'équipe à l'ancien. Thread disque. */
+    private void takeTeam(long teamId, long userId) {
+        Team team = db.teams().get(teamId);
+        if (team == null) return;
+        if (team.managerUserId != null && team.managerUserId != userId) {
+            User previous = db.users().get(team.managerUserId);
+            if (previous != null && previous.teamId != null && previous.teamId == teamId) {
+                previous.teamId = null;
+                db.users().update(previous);
+            }
+        }
+        team.managerUserId = userId;
+        db.teams().update(team);
     }
 
     /** Rafraîchit l'utilisateur courant (ex. après création de son équipe). Thread disque. */
