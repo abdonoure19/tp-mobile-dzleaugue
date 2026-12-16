@@ -4,10 +4,11 @@ import com.dzleague.app.AppContainer;
 import com.dzleague.app.data.local.AppDatabase;
 import com.dzleague.app.domain.PasswordHasher;
 import com.dzleague.app.model.Role;
+import com.dzleague.app.model.Team;
 import com.dzleague.app.model.User;
 
 /**
- * Version provisoire : comptes de démonstration.
+ * Version provisoire : comptes de démonstration et saison réelle 2025-2026.
  * Les ligues locales fictives arrivent à l'étape E.
  */
 public final class DemoDataSeeder {
@@ -30,13 +31,28 @@ public final class DemoDataSeeder {
             account("resp.mca", "Responsable MC Alger", Role.TEAM_MANAGER, "Resp2026!");
             account("resp.irbm", "Responsable IRB Maghnia", Role.TEAM_MANAGER, "Resp2026!");
             account("supporter", "Supporter", Role.SUPPORTER, "Supp2026!");
+            addRealSeason();
         });
         app.settings.setDemoDataLoaded(true);
-        app.settings.setRealSeasonLoaded(false);
+        app.settings.setRealSeasonLoaded(true);
     }
 
-    /** La saison réelle arrive à l'étape C. */
+    private void addRealSeason() {
+        RealSeasonSeeder real = new RealSeasonSeeder(app);
+        real.seed(account("orga.ligue1", "Organisateur Ligue 1", Role.ORGANIZER, "Orga2026!").id);
+        User manager = account("resp.mca", "Responsable MC Alger", Role.TEAM_MANAGER, "Resp2026!");
+        if (manager.teamId != null) return;
+        Team mca = real.team("MCA");
+        manager.teamId = mca.id;
+        db.users().update(manager);
+        mca.managerUserId = manager.id;
+        db.teams().update(mca);
+    }
+
+    /** Thread disque. Ajoute la saison réelle à la base d'une étape précédente, sans rien effacer. */
     public void upgrade() {
+        db.runInTransaction(this::addRealSeason);
+        app.settings.setRealSeasonLoaded(true);
     }
 
     private User account(String username, String name, Role role, String password) {
